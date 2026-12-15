@@ -1,0 +1,5 @@
+{
+  "name": "bawoc",
+  "version": "0.1.0",
+  "description": "bawoc - soa timers for DNS records, in TypeScript"
+}
