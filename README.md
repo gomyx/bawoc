@@ -1,103 +1,65 @@
 # bawoc
 
-bawoc is a TypeScript utility that inspects DNS records for soa timers issues and returns a precise exit code.
+SSH configuration resolver tool: bawoc shows the settings that will really apply to a host and which line of which file supplied each one.
 
-bawoc - soa timers for DNS records, in TypeScript
+## The confusion
 
-## More docs
+The client takes the first value it finds for most options, not the last, which is the opposite of nearly every other configuration format. A general `Host *` block at the top of the file therefore overrides everything written below it, and the symptom is a key that is never offered.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Getting it
+## Usage
 
 ```sh
-npm install github:gomyx/bawoc
+bawoc build-box
+bawoc --only identityfile,proxyjump deploy@gateway
+bawoc --lint
 ```
 
-Single file, standard library only. Works on Node 20 or newer.
+The first form prints every option that differs from the built in default, with its file and line.
 
-## Running it
+## Resolution
 
-```sh
-npx bawoc sample.dns
-```
+Include directives are expanded in place, `Match` blocks are evaluated for host, user and local user conditions and percent tokens are substituted. `Match exec` runs a shell command, so it is not executed unless you pass `--run-exec`; without it the block is shown as undetermined. Options that accumulate, such as identity files and forwards, are listed in the order they will be tried.
 
-From code:
+## Lint findings
 
-```ts
-import { run } from "./index";
+- A wildcard block that shadows a later, more specific one.
+- Identity files that do not exist or are readable by others.
+- Agent forwarding enabled for every host.
+- Host key checking disabled.
+- Aliases defined twice.
 
-process.exitCode = run(["--fail-fast", "sample.dns"]);
-```
+## Why agent forwarding is flagged
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+Anyone with root on the remote machine can use a forwarded agent to sign as you for as long as the session is open. For reaching a host behind another, `ProxyJump` gives the same convenience without exposing the agent, and the warning says so.
 
-## Flags
+## Too many authentication failures
 
-| Option | Effect |
-|---|---|
-| `-` | read from stdin |
-| `--silent` | suppress output; rely on the exit code |
-| `--fail-fast` | stop at the first finding |
-| `--write` | save a repaired copy as <input>.fixed |
-| `--format ndjson` | one JSON object per finding |
+If the agent holds many keys, a server may disconnect before the right one is offered. bawoc counts the candidates and suggests `IdentitiesOnly yes` where that would help.
 
-## Motivation
+## Privacy
 
-The short version: TXT records longer than 255 bytes are split into several strings. Also, a CNAME cannot coexist with other records at the same name.
+It reads configuration files and checks permissions on keys without opening their contents. It makes no network connection. Output can be pasted into a ticket after `--redact`, which replaces hostnames and usernames with placeholders while keeping the structure.
 
-## What it catches
+## Comparing with ssh -G
 
-- Wildcard records do not match names that exist with other types.
-- TTLs are cached by resolvers, so lowering one takes effect only after the old TTL.
-- Trailing dots make a name absolute; without one it may be completed with a search domain.
+`ssh -G` prints the final values but not where they came from. bawoc agrees with it and adds the origin, and `--verify` runs both and reports any difference.
 
-## Questions
+## Exit status
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+Zero when resolution succeeded, one when lint found problems, two when a file could not be read.
 
-**Will it modify my DNS records?**
-No. `--write` creates a separate file and leaves the original alone.
+## Canonicalisation
 
-**Is the ordering deterministic?**
-Findings are ordered by position, then by rule name.
+With `CanonicalizeHostname` enabled the client rewrites a short name into a full one and then reads the configuration a second time. This second pass can activate blocks that did not match before, which explains settings that seem to come from nowhere. bawoc prints both passes and marks which values appeared in the second.
 
-**Why one file?**
-So it can be vendored into a repo and reviewed in a few minutes.
+## System wide files
 
+The system file is read after yours, so it can only fill in options you left unset. Distributions often add their own snippets there, and they are attributed like any other source so that an unexpected setting can be traced to a package.
 
-## Helping out
+## Portability
 
-Patches with a fixture are easy to merge.
+Options that only one vendor's build understands are noted when the file may be shared between machines. `IgnoreUnknown` is suggested as the remedy.
 
-## Notes on DNS records
+## Installing
 
-TXT records longer than 255 bytes are split into several strings. A CNAME cannot coexist with other records at the same name. Wildcard records do not match names that exist with other types. TTLs are cached by resolvers, so lowering one takes effect only after the old TTL. Trailing dots make a name absolute; without one it may be completed with a search domain. SPF allows at most 10 DNS lookups during evaluation.
-
-## Sample output
-
-```
-bawoc [pass] record #1: TXT records longer than 255 bytes are split into several str
-bawoc [repair] record #2: a CNAME cannot coexist with other records at the same name
-bawoc [note] record #3: wildcard records do not match names that exist with other ty
-bawoc [note] record #4: TTLs are cached by resolvers, so lowering one takes effect o
-bawoc [repair] record #5: trailing dots make a name absolute; without one it may be co
-bawoc [pass] record #6: SPF allows at most 10 DNS lookups during evaluation
-bawoc [pass] record #7: TXT records longer than 255 bytes are split into several str
-bawoc [repair] record #8: a CNAME cannot coexist with other records at the same name
-bawoc [note] record #9: wildcard records do not match names that exist with other ty
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Strict by default, with flags to loosen. Ambiguity is reported, never guessed. Findings go to stdout, diagnostics to stderr.
-
-## History
-
-- main: work in progress.
+It needs only the standard library and an existing OpenSSH client for the optional comparison, and it never edits any file it reads.
